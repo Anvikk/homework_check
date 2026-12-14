@@ -43,11 +43,23 @@ h1.title{font-size:20px;font-weight:700}
 .name{font-size:18px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .last{font-size:14px;color:var(--text3);margin-top:2px}
 .row.today .last{color:var(--green);font-weight:600}
-.done-btn{min-width:104px;min-height:52px;padding:0 18px;font:700 17px 'DM Sans',sans-serif;border:none;border-radius:12px;background:var(--accent);color:#fff;cursor:pointer;flex-shrink:0}
+.btns{display:flex;gap:8px;flex-shrink:0}
+.done-btn{min-width:84px;min-height:52px;padding:0 16px;font:700 17px 'DM Sans',sans-serif;border:none;border-radius:12px;background:var(--accent);color:#fff;cursor:pointer}
 .done-btn:active{opacity:.8}
-.done-btn:disabled{opacity:.5}
-.row.today .done-btn{background:transparent;color:var(--green);cursor:default;min-width:0;padding:0 4px}
-.undo{font:600 14px 'DM Sans',sans-serif;color:var(--text2);background:var(--surface);border:1.5px solid var(--border2);border-radius:10px;padding:10px 12px;min-height:44px;cursor:pointer;flex-shrink:0}
+.undo{min-height:52px;font:600 15px 'DM Sans',sans-serif;color:var(--text2);background:var(--surface);border:1.5px solid var(--border2);border-radius:12px;padding:0 14px;cursor:pointer}
+.undo:active{opacity:.7}
+.undo:disabled{opacity:.35;cursor:default}
+.dates{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:78px;flex-shrink:0;font:500 13px 'DM Mono',monospace;color:var(--text2);text-align:right}
+.dates span:first-child{color:var(--text);font-weight:600}
+.row.today .dates span:first-child{color:var(--green)}
+.dates .none{color:var(--text3);font-family:'DM Sans',sans-serif}
+@media (max-width:480px){
+  .row{flex-wrap:wrap}
+  .info{flex:1 1 100%}
+  .btns{flex:1}
+  .btns button{flex:1}
+  .dates{align-items:flex-end}
+}
 .empty{text-align:center;color:var(--text3);padding:40px 0;font-size:15px}
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:#1c1b18;color:#fff;font-size:15px;font-weight:600;padding:12px 20px;border-radius:12px;opacity:0;pointer-events:none;transition:all .2s;max-width:90vw;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -145,6 +157,8 @@ function start(){
   });
 
   db.ref('fekTracker/homework').on('value',s=>{hw=s.val()||{};render();});
+
+  scheduleMidnight();
 }
 
 function entries(id){return Object.entries(hw[id]||{}).filter(([k,v])=>v&&v.date);}
@@ -155,7 +169,9 @@ function lastDate(id){
 }
 function doneToday(id){const t=todayStr();return entries(id).some(([k,v])=>v.date===t);}
 
+let renderedDay='';
 function render(){
+  renderedDay=todayStr();
   const q=(document.getElementById('search').value||'').trim().toLowerCase();
   const list=roster.filter(s=>!q||s.name.toLowerCase().includes(q));
   const box=document.getElementById('list');
@@ -165,32 +181,58 @@ function render(){
   if(!list.length){box.innerHTML='<div class="empty">No student found</div>';return;}
   box.innerHTML=list.map(s=>{
     const today=doneToday(s.id);
-    const last=lastDate(s.id);
-    const lastTxt=today?'✓ Checked today':(last?'Last checked: '+fmt(last):'Not checked yet');
+    const recent=sortedEntries(s.id).slice(0,3);
+    const statusTxt=today?'✓ Checked today':(recent.length?'Not checked today':'Not checked yet');
+    const datesHtml=recent.length
+      ?recent.map(([k,v])=>`<span>${esc(shortDate(v.date))}</span>`).join('')
+      :'<span class="none">no dates</span>';
     return `<div class="row${today?' today':''}">
-      <div class="info"><div class="name">${esc(s.name)}</div><div class="last">${lastTxt}</div></div>
-      ${today
-        ?`<button class="undo" onclick="undo('${esc(s.id)}')">Undo</button>`
-        :`<button class="done-btn" onclick="markDone('${esc(s.id)}',this)">Done</button>`}
+      <div class="info"><div class="name">${esc(s.name)}</div><div class="last">${statusTxt}</div></div>
+      <div class="btns">
+        <button class="done-btn" onclick="markDone('${esc(s.id)}')">Done</button>
+        <button class="undo" onclick="undo('${esc(s.id)}')"${recent.length?'':' disabled'}>Undo</button>
+      </div>
+      <div class="dates">${datesHtml}</div>
     </div>`;
   }).join('');
 }
 
-function markDone(id,btn){
-  if(doneToday(id))return;
-  if(btn)btn.disabled=true;
+// newest first, by server timestamp
+function sortedEntries(id){
+  return entries(id).sort((a,b)=>(b[1].ts||0)-(a[1].ts||0));
+}
+function shortDate(dateStr){
+  const d=new Date(dateStr+'T00:00:00');
+  const o={day:'numeric',month:'short'};
+  if(d.getFullYear()!==new Date().getFullYear())o.year='2-digit';
+  return d.toLocaleDateString('en-GB',o);
+}
+
+// Redraw when the day changes, even if the page stays open overnight
+function scheduleMidnight(){
+  const n=new Date();
+  const next=new Date(n.getFullYear(),n.getMonth(),n.getDate()+1,0,0,1);
+  setTimeout(()=>{render();scheduleMidnight();},next-n);
+}
+function checkDay(){if(started&&renderedDay!==todayStr())render();}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkDay();});
+window.addEventListener('focus',checkDay);
+window.addEventListener('pageshow',checkDay);
+
+function markDone(id){
+  if(doneToday(id)){toast('Already marked today');return;}   // one entry per student per day
   const ref=db.ref('fekTracker/homework/'+id).push();
   ref.set({date:todayStr(),ts:firebase.database.ServerValue.TIMESTAMP})
     .then(()=>toast('Saved'))
-    .catch(()=>{toast('Could not save — check internet',true);if(btn)btn.disabled=false;});
+    .catch(()=>toast('Could not save — check internet',true));
 }
 
+// removes only the most recent entry
 function undo(id){
-  const t=todayStr();
-  const updates={};
-  entries(id).forEach(([k,v])=>{if(v.date===t)updates[k]=null;});
-  db.ref('fekTracker/homework/'+id).update(updates)
-    .then(()=>toast('Undone'))
+  const last=sortedEntries(id)[0];
+  if(!last)return;
+  db.ref('fekTracker/homework/'+id+'/'+last[0]).remove()
+    .then(()=>toast('Removed '+shortDate(last[1].date)))
     .catch(()=>toast('Could not undo — check internet',true));
 }
 
